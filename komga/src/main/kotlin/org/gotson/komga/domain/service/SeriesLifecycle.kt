@@ -68,7 +68,7 @@ class SeriesLifecycle(
     logger.info { "Sorting books for $series" }
 
     val books = bookRepository.findAllBySeriesId(series.id)
-    val metadatas = bookMetadataRepository.findAllByIds(books.map { it.id })
+    val metadatas = bookMetadataRepository.findAllByIds(books.map { it.id }).associateBy { it.bookId }
     logger.debug { "Existing books: $books" }
     logger.debug { "Existing metadata: $metadatas" }
 
@@ -81,11 +81,12 @@ class SeriesLifecycle(
               .stripAccents()
               .replace(whitespacePattern, " ")
           },
-        ).map { book -> book to metadatas.first { it.bookId == book.id } }
+        ).map { book -> book to metadatas.getValue(book.id) }
     logger.debug { "Sorted books: $sorted" }
 
+    // only write what changed: as each update also sets the book's last modified date
     bookRepository.update(
-      sorted.mapIndexed { index, (book, _) -> book.copy(number = index + 1) },
+      sorted.mapIndexedNotNull { index, (book, _) -> if (book.number != index + 1) book.copy(number = index + 1) else null },
     )
 
     val oldToNew =
@@ -102,7 +103,7 @@ class SeriesLifecycle(
             ),
           )
       }
-    bookMetadataRepository.update(oldToNew.map { it.third })
+    bookMetadataRepository.update(oldToNew.filter { (_, old, new) -> old.number != new.number || old.numberSort != new.numberSort }.map { it.third })
 
     // refresh metadata to reimport book number, else the series resorting would overwrite it
     oldToNew.forEach { (book, old, new) ->
@@ -114,7 +115,7 @@ class SeriesLifecycle(
 
     // update book count for series
     seriesRepository.findByIdOrNull(series.id)?.let {
-      seriesRepository.update(it.copy(bookCount = books.size), false)
+      if (it.bookCount != books.size) seriesRepository.update(it.copy(bookCount = books.size), false)
     }
   }
 

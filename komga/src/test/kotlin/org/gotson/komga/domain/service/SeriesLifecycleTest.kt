@@ -107,6 +107,35 @@ class SeriesLifecycleTest(
   }
 
   @Test
+  fun `given sorted series when adding a book at the end then existing books are not updated`() {
+    // given
+    val createdSeries =
+      makeSeries(name = "series", libraryId = library.id).let {
+        seriesLifecycle.createSeries(it)
+      }
+    seriesLifecycle.addBooks(createdSeries, listOf("book 1", "book 2", "book 3").map { makeBook(it, libraryId = library.id) })
+    seriesLifecycle.sortBooks(createdSeries)
+    val booksBefore = bookRepository.findAllBySeriesId(createdSeries.id).associateBy { it.id }
+    val metadataBefore = bookMetadataRepository.findAllByIds(booksBefore.keys).associateBy { it.bookId }
+
+    // when
+    seriesLifecycle.addBooks(createdSeries, listOf(makeBook("book 4", libraryId = library.id)))
+    seriesLifecycle.sortBooks(createdSeries)
+
+    // then
+    val booksAfter = bookRepository.findAllBySeriesId(createdSeries.id)
+    assertThat(booksAfter.sortedBy { it.number }.map { it.name to it.number })
+      .containsExactly("book 1" to 1, "book 2" to 2, "book 3" to 3, "book 4" to 4)
+    booksAfter.filter { it.id in booksBefore.keys }.forEach {
+      assertThat(it.lastModifiedDate).isEqualTo(booksBefore.getValue(it.id).lastModifiedDate)
+    }
+    bookMetadataRepository.findAllByIds(booksBefore.keys).forEach {
+      assertThat(it.lastModifiedDate).isEqualTo(metadataBefore.getValue(it.bookId).lastModifiedDate)
+    }
+    assertThat(seriesRepository.findByIdOrNull(createdSeries.id)!!.bookCount).isEqualTo(4)
+  }
+
+  @Test
   fun `given series when removing a book then remaining books are indexed in sequence`() {
     // given
     val books =
